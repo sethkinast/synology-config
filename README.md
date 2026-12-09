@@ -6,10 +6,10 @@ Caddy reverse-proxies the services so that they are accessible on my domain with
 
 ## Deploy
 
-`deploy.sh` pushes `docker-compose.yml` and `xbase.yml` to the NAS and restarts the stack. The repo is the source of truth — edit here, never directly on the NAS, so the two can't drift.
+`deploy.sh` pushes `docker-compose.yml`, `docker-compose.personal.yml` and `xbase.yml` to the NAS and restarts the stack. The repo is the source of truth — edit here, never directly on the NAS, so the two can't drift. `docker-compose.yml` is the generic stack; `docker-compose.personal.yml` is the personal overlay, merged in with `-f`. It is gitignored: it lives in the local checkout and on the NAS, and deploys from the checkout, but is never committed.
 
 ```sh
-export NAS_HOST=lil.home.kina.st   # required; may be an SSH alias from ~/.ssh/config
+export NAS_HOST=nas.example.com   # required; may be an SSH alias from ~/.ssh/config
 export NAS_USER=seth               # optional, defaults to current user
 export NAS_PATH=/volume1/docker    # optional
 ./deploy.sh            # show the diff, ask, then deploy

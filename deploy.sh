@@ -10,7 +10,7 @@
 #   ./deploy.sh --yes      deploy without asking
 #
 # Env (export them, or put them in a .env.local that is NOT committed):
-#   NAS_HOST  NAS hostname or SSH alias, e.g. lil.home.kina.st (required)
+#   NAS_HOST  NAS hostname or SSH alias, e.g. nas.example.com (required)
 #   NAS_USER  SSH user on the NAS (default: current user)
 #   NAS_PATH  compose directory on the NAS (default: /volume1/docker)
 #   NAS_PORT  SSH port (default: 22)
@@ -18,7 +18,10 @@
 # NAS_HOST may be an alias from ~/.ssh/config — any ProxyJump or key
 # settings on that alias apply.
 #
-# Only docker-compose.yml and xbase.yml are deployed. The NAS .env is never
+# docker-compose.yml is the generic stack; docker-compose.personal.yml is
+# the overlay with personal services, merged in with -f. xbase.yml is the
+# shared base. docker-compose.personal.yml is gitignored — it lives in the
+# local checkout and on the NAS, never in the repo. The NAS .env is never
 # touched: it holds secrets and is gitignored for a reason.
 set -euo pipefail
 
@@ -44,11 +47,11 @@ NAS_PORT="${NAS_PORT:-22}"
 
 if [[ -z "$NAS_HOST" ]]; then
   echo "NAS_HOST is not set. Export it first, e.g.:" >&2
-  echo "  export NAS_HOST=lil.home.kina.st" >&2
+  echo "  export NAS_HOST=nas.example.com" >&2
   exit 2
 fi
 
-FILES=(docker-compose.yml xbase.yml)
+FILES=(docker-compose.yml docker-compose.personal.yml xbase.yml)
 for f in "${FILES[@]}"; do
   [[ -f "$f" ]] || { echo "missing $f in $(pwd)" >&2; exit 2; }
 done
@@ -99,6 +102,6 @@ BACKUP_DIR="${NAS_PATH}/.deploy-backups/${TS}"
 # Validate the new config against the NAS .env, then restart the stack.
 # If validation fails, the old containers keep running — nothing restarts.
 "${SSH[@]}" "${NAS_USER}@${NAS_HOST}" \
-  "cd '$NAS_PATH' && docker compose config -q && docker compose up -d"
+  "cd '$NAS_PATH' && docker compose -f docker-compose.yml -f docker-compose.personal.yml config -q && docker compose -f docker-compose.yml -f docker-compose.personal.yml up -d"
 
 echo "deployed. Live backup: ${NAS_USER}@${NAS_HOST}:${BACKUP_DIR}"

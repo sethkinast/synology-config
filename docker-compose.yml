@@ -1,7 +1,9 @@
+# Generic stack. Personal services live in docker-compose.personal.yml,
+# merged in with: docker compose -f docker-compose.yml -f docker-compose.personal.yml up -d
 services:
   caddy:
     container_name: caddy
-    image: homeall/caddy-reverse-proxy-cloudflare:2025.10.21
+    image: homeall/caddy-reverse-proxy-cloudflare:2026.09.15
     environment:
       - CADDY_INGRESS_NETWORKS=caddy
     labels:
@@ -39,12 +41,16 @@ services:
       - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
       - SERVER_HOSTNAMES=ca.vpn.airdns.org,us.vpn.airdns.org
       - FIREWALL_VPN_INPUT_PORTS=${QBITTORRENT_VPN_PORT}
+      - FIREWALL_OUTBOUND_SUBNETS=172.28.0.0/16
     ports:
       - ${QBITTORRENT_WEBUI_PORT}:${QBITTORRENT_WEBUI_PORT}
       - ${QBITTORRENT_VPN_PORT}:${QBITTORRENT_VPN_PORT}
       - ${QBITTORRENT_VPN_PORT}:${QBITTORRENT_VPN_PORT}/udp
     networks:
       - caddy
+      - sonarr
+    extra_hosts:
+      - "sonarr:172.28.0.50"
     labels:
       caddy: qbit.${DOMAIN}
       caddy.import: internal "{{upstreams ${QBITTORRENT_WEBUI_PORT}}}"
@@ -92,7 +98,9 @@ services:
       interval: 1m
       start_period: 30s
     networks:
-      - caddy
+      caddy:
+      sonarr:
+        ipv4_address: 172.28.0.50
     volumes:
       - ${DOCKERCONFDIR}/sonarr:/config
       - ${DOCKERSTORAGEDIR}:/data
@@ -152,6 +160,8 @@ services:
       test: [ "CMD", "curl", "--fail", "https://1.1.1.1/help" ]
       interval: 1m
       start_period: 30s
+    labels:
+      autoheal: "true"
     environment:
       - WEBUI_PORTS=${QBITTORRENT_WEBUI_PORT}/tcp,${QBITTORRENT_WEBUI_PORT}/udp
     volumes:
@@ -193,7 +203,7 @@ services:
   # Jellyfin - https://hotio.dev/containers/jellyfin/
   jellyfin:
     container_name: jellyfin
-    image: ghcr.io/hotio/jellyfin:release-v10.11
+    image: ghcr.io/hotio/jellyfin:release-12.4
     extends:
       file: xbase.yml
       service: x-base
@@ -231,7 +241,7 @@ services:
 
   mealie:
     container_name: mealie
-    image: ghcr.io/mealie-recipes/mealie:v3.10.2
+    image: ghcr.io/mealie-recipes/mealie:v3.31.0
     extends:
       file: xbase.yml
       service: x-base
@@ -257,17 +267,110 @@ services:
   autoheal:
     container_name: autoheal
     environment:
-      AUTOHEAL_CONTAINER_LABEL: all
-    image: willfarrell/autoheal:latest
+      AUTOHEAL_CONTAINER_LABEL: autoheal
+    image: willfarrell/autoheal:1.2.0
     network_mode: none
     restart: always
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - /var/run/docker.sock:/var/run/docker.sock
 
+  vaultwarden:
+    container_name: vaultwarden
+    image: vaultwarden/server:latest
+    extends:
+      file: xbase.yml
+      service: x-base
+    networks:
+      - caddy
+    labels:
+      caddy: vault.${DOMAIN}
+      caddy.@admin.0_path: /admin*
+      caddy.@adminlan.0_path: /admin*
+      caddy.@adminlan.1_remote_ip: private_ranges
+      caddy.0_handle: "@adminlan"
+      caddy.0_handle.0_reverse_proxy: "{{upstreams 80}}"
+      caddy.1_handle: "@admin"
+      caddy.1_handle.0_respond: "`Forbidden` 403"
+      caddy.reverse_proxy: "{{upstreams 80}}"
+    environment:
+      DOMAIN: https://vault.${DOMAIN}
+      ROCKET_PORT: 80
+      SIGNUPS_ALLOWED: true
+      ADMIN_TOKEN: ${VAULTWARDEN_ADMIN_TOKEN:-}
+      IP_HEADER: X-Forwarded-For
+      SMTP_HOST: wednesday.mxrouting.net
+      SMTP_PORT: 587
+      SMTP_SECURITY: starttls
+      SMTP_USERNAME: vault@kina.st
+      SMTP_PASSWORD: ${VAULTWARDEN_SMTP_PASSWORD:-}
+      SMTP_FROM: vault@kina.st
+      SMTP_FROM_NAME: Vaultwarden
+      SMTP_TIMEOUT: 15
+      SIGNUPS_VERIFY: true
+      SIGNUPS_VERIFY_RESEND_TIME: 3600
+      SIGNUPS_VERIFY_RESEND_LIMIT: 6
+      INVITATIONS_ALLOWED: true
+      EMERGENCY_ACCESS_ALLOWED: true
+      SHOW_PASSWORD_HINT: false
+      PUSH_ENABLED: true
+      PUSH_INSTALLATION_ID: ${VAULTWARDEN_PUSH_INSTALLATION_ID:-}
+      PUSH_INSTALLATION_KEY: ${VAULTWARDEN_PUSH_INSTALLATION_KEY:-}
+    volumes:
+      - ${DOCKERCONFDIR}/vaultwarden:/data
+
+  vaultwarden-backup:
+    container_name: vaultwarden-backup
+    image: ttionya/vaultwarden-backup:latest
+    extends:
+      file: xbase.yml
+      service: x-base
+    depends_on:
+      - vaultwarden
+    volumes:
+      - ${DOCKERCONFDIR}/vaultwarden:/bitwarden/data
+      - ${DOCKERCONFDIR}/vaultwarden-backup/rclone:/config
+    environment:
+      TZ: ${TZ}
+      DISPLAY_NAME: vaultwarden
+      RCLONE_REMOTE_NAME: B2
+      RCLONE_REMOTE_DIR: /${B2_BUCKET}/vaultwarden/
+      CRON: 5 3 * * *
+      BACKUP_KEEP_DAYS: 0
+      BACKUP_FILE_SUFFIX: "latest"
+      ZIP_TYPE: 7z
+      ZIP_PASSWORD: ${VAULTWARDEN_BACKUP_ZIP_PASSWORD}
+      PING_URL_WHEN_SUCCESS: https://ntfy.${DOMAIN}/vaultwarden
+      PING_URL_WHEN_SUCCESS_CURL_OPTIONS: '-X POST -H "Authorization: Bearer ${VAULTWARDEN_NTFY_TOKEN}" --data-binary "vaultwarden backup ok: %{content}"'
+      PING_URL_WHEN_FAILURE: https://ntfy.${DOMAIN}/vaultwarden
+      PING_URL_WHEN_FAILURE_CURL_OPTIONS: '-X POST -H "Authorization: Bearer ${VAULTWARDEN_NTFY_TOKEN}" -H "Priority: urgent" -H "Tags: warning" --data-binary "vaultwarden backup FAILED: %{content}"'
+
+
+  ntfy:
+    container_name: ntfy
+    image: binwiederhier/ntfy
+    extends:
+      file: xbase.yml
+      service: x-base
+    user: "${PUID}:${PGID}"
+    command: serve
+    environment:
+      - NTFY_BASE_URL=https://ntfy.${DOMAIN}
+    networks:
+      - caddy
+    volumes:
+      - ${DOCKERCONFDIR}/ntfy:/var/cache/ntfy
+      - ${DOCKERCONFDIR}/ntfy/server.yml:/etc/ntfy/server.yml:ro
+    labels:
+      caddy: ntfy.${DOMAIN}
+      caddy.reverse_proxy: "{{upstreams 8080}}"
+
 networks:
   caddy:
     external: true
-
+  sonarr:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
 volumes:
   caddyData:

@@ -31,3 +31,4 @@ services:
       - "jellyfin.${DOMAIN}:host-gateway"
       - "jellyseerr.${DOMAIN}:host-gateway"
       - "mealie.${DOMAIN}:host-gateway"
+      - "ntfy.${DOMAIN}:host-gateway"
